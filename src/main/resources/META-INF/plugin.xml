@@ -4,21 +4,34 @@
     <vendor>waveform-plotter</vendor>
     <description><![CDATA[
         Real-time waveform plotter for embedded debugging in CLion.
+        Visualize MCU variables as oscilloscope-style waveforms with FFT spectrum analysis and RTT high-speed streaming.
 
         <b>Key Features:</b>
         <ul>
             <li><b>Passive Mode</b> — Automatically captures Watch variables on breakpoint/step pause events</li>
-            <li><b>Live Watch</b> — Non-invasive real-time memory monitoring via OpenOCD Telnet (CPU keeps running)</li>
+            <li><b>Live Watch</b> — Non-invasive real-time memory monitoring via OpenOCD Telnet, 1–2000 Hz (CPU keeps running)</li>
+            <li><b>RTT Data Stream</b> — SEGGER RTT high-speed data capture via OpenOCD / J-Link / pyOCD, kHz-level throughput</li>
             <li><b>FFT Spectrum Analysis</b> — One-click time/frequency domain switching with Hanning window and dB magnitude spectrum</li>
+            <li><b>Real-time X-axis</b> — True time-based axis with oscilloscope-style negative display, ms/μs adaptive units</li>
             <li><b>ELF Symbol Resolution</b> — Zero-pause variable address resolution from ELF symbol table</li>
-            <li><b>Multi-channel</b> — Up to 8 channels with pan, zoom, crosshair tooltip, and CSV export</li>
+            <li><b>Multi-channel</b> — Up to 8 channels, 10000-sample buffer, pan/zoom/tooltip, CSV export</li>
         </ul>
 
-        Designed for OpenOCD / DAP-Link / ST-Link users.
-        CLion's native Live Watches only supports J-Link/ST-Link — this plugin fills the gap for CMSIS-DAP debuggers.
+        Designed for <b>OpenOCD</b> users (CMSIS-DAP / DAP-Link / ST-Link / J-Link).
+        CLion's native Live Watches only supports J-Link/ST-Link — this plugin fills the gap for DAP-Link and other debuggers.
     ]]></description>
 
     <change-notes><![CDATA[
+        <b>v1.3.2</b>
+        <ul>
+            <li><b>RTT Data Source</b> — SEGGER RTT high-speed data streaming via TCP, supports kHz-level sampling</li>
+            <li><b>OpenOCD Auto-Init</b> — One-click RTT setup: auto rtt setup/start/server start via Telnet</li>
+            <li><b>Multi-RAM Region Scan</b> — Auto-scans DTCM/AXI SRAM/SRAM1 regions, compatible with all STM32 series</li>
+            <li><b>Region Caching</b> — Remembers last successful RAM region for instant restart</li>
+            <li><b>Multi-Server Support</b> — OpenOCD RTT / J-Link RTT Viewer / pyOCD (toggle Auto Init)</li>
+            <li><b>Performance</b> — Active polling command sender, 60fps callback throttling, thread-safe stop</li>
+        </ul>
+
         <b>v1.3.1</b>
         <ul>
             <li><b>Real-time X-axis</b> — True time-based X-axis replacing sample index, oscilloscope-style negative time (latest = 0)</li>
