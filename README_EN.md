@@ -1,4 +1,4 @@
-# Waveform Plotter v1.3.2 — CLion Embedded Debug Plugin
+# Waveform Plotter v1.3.6 — CLion Embedded Debug Plugin
 
 [中文](README.md) | **English**
 
@@ -9,6 +9,8 @@ CLion's built-in Live Watches only supports J-Link/ST-Link — this plugin fills
 
 ## Features
 
+![Waveforms, cursor readings and FFT switching with simulated signals](docs/waveform-ui.gif)
+
 ### Passive Recording
 - Listens to debugger pause events (breakpoints / step / manual halt)
 - Automatically captures Watch variable values and plots waveforms
@@ -18,7 +20,7 @@ CLion's built-in Live Watches only supports J-Link/ST-Link — this plugin fills
 
 - **Non-invasive**: Reads MCU memory directly via SWD MEM-AP — CPU keeps running
 - **Zero-halt startup**: Automatically resolves variable addresses from ELF symbol table — no MCU pause needed
-- Supports 1–2000 Hz sampling rate (default 50 Hz, HSS high-speed sampling mode)
+- Request 1–2000 Hz (default 50 Hz). This is a polling target, not a measured rate; the probe, channel count and scheduling affect throughput.
 - Direct connection via OpenOCD Telnet port (bypasses GDB all-stop limitation)
 - Real-time display of data type and current value per variable
 - Supported types: int8/16/32, uint8/16/32, float, double
@@ -57,15 +59,22 @@ CLion's built-in Live Watches only supports J-Link/ST-Link — this plugin fills
 
 ### Customizable UI
 
-- Settings button: font size, line width, refresh rate (30/60 fps)
-- Settings auto-persisted
+The tour uses an isolated 250 Hz motor simulation. Compare the target, response and error traces, freeze a simulated breakpoint sample, resume streaming and inspect the FFT. Exiting restores your original workspace; demo samples never enter a real capture or CSV.
+
+On first opening the plotter in a project, a guided tour highlights the actual controls. Try a highlighted control or choose **Next** to explore without hardware. Finish or skip to dismiss the tour for this project; use **?** on the toolbar to replay it.
+
+[Preview both settings tabs in English and Chinese](docs/settings-ui.gif)
+
+- The UI follows the CLion display language: Simplified Chinese or English, with English as the fallback.
+- Gear → **Connection**: set the Telnet and RTT ports and OpenOCD initialization. Leave both RAM fields empty for automatic scanning, or enter an address and length together.
+- Gear → **Display**: preview label size and trace width, and select 30 or 60 fps. Applying saves the settings to the project; cancelling discards edits.
 
 ## Supported Debug Environments
 
 | Debugger | Passive Mode | Live Watch | RTT |
 |----------|-------------|------------|-----|
 | OpenOCD (DAP-Link, ST-Link, J-Link) | ✅ | ✅ Telnet `mdw` | ✅ Auto-init |
-| J-Link GDB Server | ✅ | ✅ Telnet `memU32` | ✅ J-Link RTT Viewer |
+| J-Link GDB Server | Via a CLion debug session | Not verified; the poller sends OpenOCD memory commands | Compatible RTT TCP text streams |
 | pyOCD | ✅ | ⚠️ Untested | ✅ Direct TCP |
 | Other GDB Servers | ✅ | ⚠️ Untested | ⚠️ Needs RTT Server |
 
@@ -73,7 +82,7 @@ CLion's built-in Live Watches only supports J-Link/ST-Link — this plugin fills
 
 **The plugin has zero external dependencies** — just download the ZIP and install:
 
-1. Download the latest `.zip` from [Releases](https://github.com/Szturin/Clion-Waveform-Plotter/releases)
+1. Download **clion-waveform-plotter-1.3.6.zip** from the assets on [GitHub Releases](https://github.com/Szturin/Clion-Waveform-Plotter/releases), not the automatically generated source archive.
 2. CLion → Settings → Plugins → ⚙ Gear icon → **Install Plugin from Disk**
 3. Select the downloaded ZIP → Restart CLion
 4. The **Waveform Plotter** panel appears at the bottom — you're all set
@@ -85,7 +94,7 @@ CLion's built-in Live Watches only supports J-Link/ST-Link — this plugin fills
 
 The plugin only requires your CLion embedded development environment to be working:
 
-- **CLion 2024.3 ~ 2025.3**
+- **CLion 2024.3+**: built against 2024.3.2 and loaded in 2025.3.3. An open upper build range is not a test of every newer IDE. See [verification and known limitations](docs/release-1.3.6.md).
 - **ARM toolchain** (`arm-none-eabi-gcc`, `arm-none-eabi-nm`, etc.)
 - **OpenOCD** (Telnet port defaults to 4444)
 
@@ -123,7 +132,7 @@ Make sure `arm-none-eabi-nm` and `openocd` are on your system PATH so CLion can 
    SEGGER_RTT_printf(0, "%.4f,%.4f\n", voltage, current);
    ```
 2. Add matching variable names in the plugin (order must match printf)
-3. In ⚙ Settings, select data source **RTT**, configure port (default 9090)
+3. Select **RTT** on the toolbar. In **Settings → Connection**, configure the RTT TCP port (default 9090).
 4. Start debugging → Click **▶ Live** → Auto-initializes RTT and starts capturing
 
 > **OpenOCD users**: Keep "Auto Init" checked — the plugin auto-runs `rtt setup/start/server start` via Telnet.
@@ -153,7 +162,7 @@ Make sure `arm-none-eabi-nm` and `openocd` are on your system PATH so CLion can 
 ./gradlew buildPlugin
 ```
 
-Requirements: JDK 21, CLion 2024.3 ~ 2025.3
+Requirements: JDK 21, CLion 2024.3+
 
 ## Project Structure
 

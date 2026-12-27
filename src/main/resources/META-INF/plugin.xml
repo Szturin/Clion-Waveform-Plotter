@@ -22,6 +22,27 @@
     ]]></description>
 
     <change-notes><![CDATA[
+        <b>v1.3.6</b>
+        <ul><li>Clearer numeric readouts, higher-contrast time and frequency axes, and tick labels that adapt to the available space.</li></ul>
+
+        <b>v1.3.5</b>
+        <ul>
+            <li>Bilingual waveform workspace and settings with a live trace preview.</li>
+            <li>Interactive guided tour with isolated 250 Hz simulated motor signals, breakpoint capture and FFT.</li>
+        </ul>
+
+        <b>v1.3.4</b>
+        <ul>
+            <li><b>Compatibility Range Fix</b> — Publishes the CLion 2024.3+ compatibility metadata under a new Marketplace version because Marketplace does not allow replacing an existing 1.3.3 upload</li>
+            <li><b>Latest CLion Support</b> — Keeps <code>since-build="243"</code> with no upper build limit for newer CLion releases</li>
+        </ul>
+
+        <b>v1.3.3</b>
+        <ul>
+            <li><b>CLion Compatibility</b> — Keeps support from CLion 2024.3 and opens installation for newer CLion builds, including 2026.1+</li>
+            <li><b>Agent Workflow</b> — Adds project-specific Trellis / agent guidelines and an up-to-date engineering TODO list</li>
+        </ul>
+
         <b>v1.3.2</b>
         <ul>
             <li><b>RTT Data Source</b> — SEGGER RTT high-speed data streaming via TCP, supports kHz-level sampling</li>
@@ -62,6 +83,8 @@
         </ul>
     ]]></change-notes>
 
+    <resource-bundle>messages.WaveformBundle</resource-bundle>
+
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.modules.xdebugger</depends>
     <depends>com.intellij.clion</depends>
@@ -76,11 +99,9 @@
         <projectService serviceImplementation="com.github.waveformplotter.WaveformConfigService"/>
     </extensions>
 
-    <actions>
+    <actions resource-bundle="messages.WaveformBundle">
         <action id="WaveformPlotter.AddToPlotter"
-                class="com.github.waveformplotter.AddToPlotterAction"
-                text="Add to Waveform Plotter"
-                description="Add selected variable to Waveform Plotter">
+                class="com.github.waveformplotter.AddToPlotterAction">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
     </actions>

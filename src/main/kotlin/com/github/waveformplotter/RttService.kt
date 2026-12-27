@@ -138,7 +138,7 @@ class RttService(
             }
 
             if (!found) {
-                lastError = "RTT control block not found in any RAM region"
+                lastError = msg("rtt.block")
                 s.close()
                 return false
             }
@@ -153,7 +153,7 @@ class RttService(
             log.info("OpenOCD RTT initialized, server=tcp:$rttPort")
             return true
         } catch (e: Exception) {
-            lastError = "OpenOCD RTT init failed: ${e.message}"
+            lastError = msg("rtt.init.detail", e.localizedMessage)
             log.warn(lastError)
             return false
         }
@@ -188,7 +188,7 @@ class RttService(
             socket = s
             reader = BufferedReader(InputStreamReader(s.getInputStream()), 8192)
         } catch (e: Exception) {
-            lastError = "RTT connect failed: ${e.message}"
+            lastError = msg("rtt.connect.fail", e.localizedMessage)
             log.warn(lastError)
             return
         }
@@ -206,7 +206,7 @@ class RttService(
                     }
 
                     if (line == null) {
-                        lastError = "RTT connection closed"
+                        lastError = msg("rtt.closed")
                         break
                     }
 
@@ -214,7 +214,7 @@ class RttService(
                 }
             } catch (e: Exception) {
                 if (isRunning.get()) {
-                    lastError = "RTT read error: ${e.message}"
+                    lastError = msg("rtt.read", e.localizedMessage)
                     log.warn(lastError)
                 }
             } finally {

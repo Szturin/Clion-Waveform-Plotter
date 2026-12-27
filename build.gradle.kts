@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "com.github.waveformplotter"
-version = "1.3.2"
+version = "1.3.6"
 
 repositories {
     mavenCentral()
@@ -46,7 +46,7 @@ intellijPlatform {
     pluginConfiguration {
         ideaVersion {
             sinceBuild = "243"
-            untilBuild = "253.*"
+            untilBuild = provider { null }
         }
     }
     instrumentCode = false

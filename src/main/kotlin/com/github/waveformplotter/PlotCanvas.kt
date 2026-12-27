@@ -1,6 +1,5 @@
 package com.github.waveformplotter
 
-import com.intellij.ui.JBColor
 import java.awt.*
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -55,18 +54,20 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
     private var currentYMax = 1.0
 
     private val refreshTimer: Timer
-    private lateinit var mouseHandler: MouseAdapter
+    private val mouseHandler: MouseAdapter
 
     // 状态栏信息回调
     var onStatusUpdate: ((sampleCount: Int, yRange: String) -> Unit)? = null
 
     // 绘图常量
-    private val margin = Insets(12, 62, 28, 12)
-    private val gridColor = JBColor(Color(50, 50, 50, 60), Color(200, 200, 200, 40))
-    private val textColor = JBColor(Color(100, 100, 100), Color(180, 180, 180))
-    private val bgColor = JBColor(Color(0xF8F8F8), Color(0x2B2B2B))
-    private val crosshairColor = JBColor(Color(150, 150, 150, 120), Color(150, 150, 150, 80))
-    private val tooltipBgColor = JBColor(Color(255, 255, 255, 220), Color(50, 50, 50, 220))
+    private val margin = Insets(19, 76, 26, 36)
+    private val gridColor = Color(0x314043)
+    private val textColor = Color(0xD6E4E5)
+    private val bgColor = Color(0x151E21)
+    private val crosshairColor = Color(0x8FADB0)
+    private val tooltipBgColor = Color(0x263438)
+    var showGrid = true
+    var showCrosshair = true
 
     // 预缓存 Stroke 对象（避免每帧分配）
     private val dashedStroke = BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL, 0f, floatArrayOf(4f, 4f), 0f)
@@ -80,12 +81,11 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
 
     // 可配置参数（通过设置面板修改）
     var lineWidth = 2.0f
-    var fontSize = 12
+    var fontSize = ScopeTypography.DEFAULT_SIZE
 
     // 动态字体（根据 fontSize 更新）
-    private var fontGrid = Font("Monospaced", Font.PLAIN, fontSize)
-    private var fontAxisLabel = Font("Monospaced", Font.PLAIN, fontSize - 1)
-    private var fontTooltip = Font("Monospaced", Font.BOLD, fontSize + 1)
+    private var fontGrid = ScopeTypography.digits(fontSize)
+    private var fontTooltip = ScopeTypography.digits(fontSize + 1, bold = true)
     private var fontHint = Font("SansSerif", Font.PLAIN, fontSize + 2)
 
     var refreshIntervalMs = 33
@@ -104,9 +104,8 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
     private var fftSampleBuf = DoubleArray(1024)
 
     fun updateFonts() {
-        fontGrid = Font("Monospaced", Font.PLAIN, fontSize)
-        fontAxisLabel = Font("Monospaced", Font.PLAIN, fontSize - 1)
-        fontTooltip = Font("Monospaced", Font.BOLD, fontSize + 1)
+        fontGrid = ScopeTypography.digits(fontSize)
+        fontTooltip = ScopeTypography.digits(fontSize + 1, bold = true)
         fontHint = Font("SansSerif", Font.PLAIN, fontSize + 2)
         repaint()
     }
@@ -148,7 +147,7 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
             }
 
             override fun mouseClicked(e: MouseEvent) {
-                if (e.button == MouseEvent.BUTTON3) {
+                if (e.button == MouseEvent.BUTTON3 || (e.button == MouseEvent.BUTTON1 && e.clickCount == 2)) {
                     // 右键：重置视图 + 恢复自动追踪
                     yScale = 1.0
                     yOffset = 0.0
@@ -171,6 +170,7 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
                     val dx = e.x - dragStartX
 
                     if (displayMode == DisplayMode.TIME) {
+                        if (dx != 0) autoTrack = false
                         // 时域拖拽：像素差 × seconds-per-pixel
                         xOffsetSec = dragStartXOffsetSec - dx * xScaleSPP
                         if (xOffsetSec < 0) xOffsetSec = 0.0
@@ -266,6 +266,10 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
         super.paintComponent(g)
         val g2 = g as Graphics2D
         g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+        ScopeTypography.smoothText(g2)
+        val metrics = g2.getFontMetrics(fontGrid)
+        margin.left = metrics.stringWidth(if (displayMode == DisplayMode.FFT) "-000.00dB" else "-0.00e-000") + 8
+        margin.bottom = metrics.height + 10
 
         // 背景
         g2.color = bgColor
@@ -285,6 +289,7 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
         val maxPoints = channels.maxOf { it.size }
         if (maxPoints < 1) {
             drawEmptyHint(g2)
+            onStatusUpdate?.invoke(0, "N/A")
             return
         }
 
@@ -300,16 +305,18 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
     ) {
         // 自动追踪
         if (autoTrack && dataBuffer.tsSize > 1) {
-            val totalDuration = dataBuffer.getTimeSeconds(dataBuffer.tsSize - 1)
+            val first = dataBuffer.getTimeSeconds(0)
+            val latest = dataBuffer.getTimeSeconds(dataBuffer.tsSize - 1)
+            val totalDuration = latest - first
             if (totalDuration > 0) {
                 if (!userZoomed) {
                     // 未手动缩放：auto-fit 所有数据
                     xScaleSPP = totalDuration * 1.05 / plotW
-                    xOffsetSec = 0.0
+                    xOffsetSec = first
                 } else {
                     // 手动缩放过：sliding window，最新数据在右边缘
                     val visibleDuration = xScaleSPP * plotW
-                    xOffsetSec = (totalDuration - visibleDuration * 0.95).coerceAtLeast(0.0)
+                    xOffsetSec = (latest - visibleDuration * 0.95).coerceAtLeast(first)
                 }
             }
         }
@@ -339,7 +346,7 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
 
         // 应用 Y 轴缩放 + 偏移
         val yCenter = (yMin + yMax) / 2.0
-        val yRange = (yMax - yMin) / yScale
+        val yRange = (yMax - yMin) * 1.12 / yScale
         yMin = yCenter - yRange / 2.0 + yOffset
         yMax = yCenter + yRange / 2.0 + yOffset
         currentYMin = yMin
@@ -383,7 +390,7 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
         g2.clip = null
 
         // 悬停十字线 + 数值
-        if (hoverX in margin.left..(margin.left + plotW) &&
+        if (showCrosshair && hoverX in margin.left..(margin.left + plotW) &&
             hoverY in margin.top..(margin.top + plotH)
         ) {
             drawTimeCrosshair(g2, plotW, plotH, channels, tStart, visibleDuration, latestTimeSec)
@@ -454,6 +461,11 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
         }
 
         val halfN = spectra[0].magnitudes.size
+        if (halfN < 2) {
+            drawEmptyHint(g2)
+            onStatusUpdate?.invoke(maxPoints, "N/A")
+            return
+        }
         val freqResolution = sampleRateHz / spectra[0].fftN  // Hz per bin
 
         // 可见频率范围（应用 X 缩放/偏移）
@@ -477,7 +489,7 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
 
         // 应用 Y 轴缩放 + 偏移
         val yCenter = (yMin + yMax) / 2.0
-        val yRange = (yMax - yMin) / yScale
+        val yRange = (yMax - yMin) * 1.12 / yScale
         yMin = yCenter - yRange / 2.0 + yOffset
         yMax = yCenter + yRange / 2.0 + yOffset
         currentYMin = yMin
@@ -512,14 +524,29 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
         g2.clip = null
 
         // 悬停十字线 + 频率/幅度 tooltip
-        if (hoverX in margin.left..(margin.left + plotW) &&
+        if (showCrosshair && hoverX in margin.left..(margin.left + plotW) &&
             hoverY in margin.top..(margin.top + plotH)
         ) {
             drawFFTCrosshair(g2, plotW, plotH, spectra, startBin, visibleBins, freqResolution)
         }
 
         // 状态栏
-        onStatusUpdate?.invoke(fftCacheInputSize, "FFT ${spectra[0].fftN}pt | [${formatValue(yMin)}, ${formatValue(yMax)}] dB")
+        onStatusUpdate?.invoke(fftCacheInputSize, "FFT ${msg("scope.points", spectra[0].fftN.toString())} | [${formatValue(yMin)}, ${formatValue(yMax)}] dB")
+    }
+
+    private fun drawYLabel(g: Graphics2D, label: String, y: Int) {
+        val fm = g.fontMetrics
+        g.drawString(label, (margin.left - 6 - fm.stringWidth(label)).coerceAtLeast(1),
+            y + (fm.ascent - fm.descent) / 2)
+    }
+
+    private fun drawXLabel(g: Graphics2D, label: String, x: Int, plotH: Int, lastRight: Int): Int {
+        val fm = g.fontMetrics
+        val w = fm.stringWidth(label)
+        val left = (x - w / 2).coerceIn(0, (width - w - 2).coerceAtLeast(0))
+        if (left < lastRight) return lastRight
+        g.drawString(label, left, margin.top + plotH + fm.ascent + 4)
+        return left + w + 8
     }
 
     private fun drawFFTGrid(
@@ -531,29 +558,31 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
         g2.stroke = thinStroke
 
         // 水平网格线（Y 轴 = dB）
-        val hLines = 5
+        val hLines = (plotH / (g2.getFontMetrics(fontGrid).height + 4)).coerceIn(1, 5)
         for (i in 0..hLines) {
             val y = margin.top + (plotH.toDouble() * i / hLines).toInt()
-            g2.drawLine(margin.left, y, margin.left + plotW, y)
+            if (showGrid) g2.drawLine(margin.left, y, margin.left + plotW, y)
 
             val value = yMax - (yMax - yMin) * i / hLines
             g2.color = textColor
             g2.font = fontGrid
-            g2.drawString("${formatValue(value)}dB", 2, y + 4)
+            drawYLabel(g2, "${formatValue(value)}dB", y)
             g2.color = gridColor
         }
 
         // 垂直网格线（X 轴 = 频率 Hz）
         val vLines = 5
-        g2.font = fontAxisLabel
+        g2.font = fontGrid
+        var lastRight = 0
         for (i in 0..vLines) {
             val x = margin.left + (plotW.toDouble() * i / vLines).toInt()
-            g2.drawLine(x, margin.top, x, margin.top + plotH)
+            if (showGrid) g2.drawLine(x, margin.top, x, margin.top + plotH)
 
-            val bin = startBin + ((endBin - startBin).toDouble() * i / vLines).toInt()
+            val bin = startBin + ((endBin - startBin - 1).toDouble() * i / vLines).toInt()
             val freq = bin * freqResolution
             g2.color = textColor
-            g2.drawString(formatFreq(freq), x + 2, margin.top + plotH + 12)
+            val label = formatFreq(freq)
+            lastRight = drawXLabel(g2, label, x, plotH, lastRight)
             g2.color = gridColor
         }
 
@@ -586,7 +615,7 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
         }
         if (tooltipLines.isEmpty()) return
 
-        drawTooltipBox(g2, fm, lineH, tooltipLines, plotW, plotH)
+        drawTooltipBox(g2, fm, lineH, tooltipLines, plotW)
     }
 
     private fun drawTimeCrosshair(
@@ -618,19 +647,20 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
         }
         if (tooltipLines.size <= 1) return
 
-        drawTooltipBox(g2, fm, lineH, tooltipLines, plotW, plotH)
+        drawTooltipBox(g2, fm, lineH, tooltipLines, plotW)
     }
 
     /** 绘制 tooltip 背景框 + 文字（时域/频域共用） */
     private fun drawTooltipBox(
         g2: Graphics2D, fm: FontMetrics, lineH: Int,
-        lines: List<Pair<Color, String>>, plotW: Int, plotH: Int
+        lines: List<Pair<Color, String>>, plotW: Int
     ) {
         val maxTextW = lines.maxOf { fm.stringWidth(it.second) }
         val tooltipW = maxTextW + 16
         val tooltipH = lines.size * lineH + 8
-        val tx = if (hoverX + tooltipW + 12 > margin.left + plotW) hoverX - tooltipW - 8 else hoverX + 10
-        val ty = (hoverY - tooltipH / 2).coerceIn(margin.top, margin.top + plotH - tooltipH)
+        val tx = (if (hoverX + tooltipW + 12 > margin.left + plotW) hoverX - tooltipW - 8 else hoverX + 10)
+            .coerceIn(0, (width - tooltipW).coerceAtLeast(0))
+        val ty = (hoverY - tooltipH / 2).coerceIn(0, (height - tooltipH).coerceAtLeast(0))
 
         g2.color = tooltipBgColor
         g2.fillRoundRect(tx, ty, tooltipW, tooltipH, 6, 6)
@@ -655,15 +685,15 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
         g2.stroke = thinStroke
 
         // 水平网格线（5条）
-        val hLines = 5
+        val hLines = (plotH / (g2.getFontMetrics(fontGrid).height + 4)).coerceIn(1, 5)
         for (i in 0..hLines) {
             val y = margin.top + (plotH.toDouble() * i / hLines).toInt()
-            g2.drawLine(margin.left, y, margin.left + plotW, y)
+            if (showGrid) g2.drawLine(margin.left, y, margin.left + plotW, y)
 
             val value = yMax - (yMax - yMin) * i / hLines
             g2.color = textColor
             g2.font = fontGrid
-            g2.drawString(formatValue(value), 2, y + 4)
+            drawYLabel(g2, formatValue(value), y)
             g2.color = gridColor
         }
 
@@ -672,16 +702,18 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
         val gridStep = pickFriendlyTimeStep(duration)
         val firstGrid = Math.ceil(tStart / gridStep) * gridStep
 
-        g2.font = fontAxisLabel
+        g2.font = fontGrid
+        var lastRight = 0
         var t = firstGrid
         while (t <= tEnd) {
             val x = margin.left + ((t - tStart) / duration * plotW).toInt()
             if (x in margin.left..(margin.left + plotW)) {
                 g2.color = gridColor
                 g2.stroke = thinStroke
-                g2.drawLine(x, margin.top, x, margin.top + plotH)
+                if (showGrid) g2.drawLine(x, margin.top, x, margin.top + plotH)
                 g2.color = textColor
-                g2.drawString(formatTime(t - latestTimeSec), x + 2, margin.top + plotH + 12)
+                val label = formatTime(t - latestTimeSec)
+                lastRight = drawXLabel(g2, label, x, plotH, lastRight)
             }
             t += gridStep
         }
@@ -711,7 +743,7 @@ class PlotCanvas(private val dataBuffer: DataBuffer) : JPanel() {
     private fun drawEmptyHint(g2: Graphics2D) {
         g2.color = textColor
         g2.font = fontHint
-        val msg = "Select variables and start recording to see waveforms"
+        val msg = if (dataBuffer.channelCount == 0) msg("scope.empty") else msg("scope.wait")
         val fm = g2.fontMetrics
         g2.drawString(msg, (width - fm.stringWidth(msg)) / 2, height / 2)
     }

@@ -1,4 +1,4 @@
-# Waveform Plotter v1.3.2 — CLion Embedded Debug Plugin
+# Waveform Plotter v1.3.6 — CLion Embedded Debug Plugin
 
 **中文** | [English](README_EN.md)
 
@@ -9,6 +9,8 @@ CLion 原生 Live Watches 仅支持 J-Link/ST-Link —— 本插件填补了 DAP
 
 ## 功能
 
+![波形、十字线读数与 FFT 模式切换（模拟信号）](docs/waveform-ui.gif)
+
 ### 被动模式（Passive Recording）
 - 监听调试器暂停事件（断点/单步/手动暂停）
 - 自动采集 Watch 变量数值并绘制波形
@@ -18,7 +20,7 @@ CLion 原生 Live Watches 仅支持 J-Link/ST-Link —— 本插件填补了 DAP
 
 - **非侵入式**：通过 SWD MEM-AP 直读 MCU 内存，CPU 不停
 - **零暂停启动**：自动从 ELF 符号表解析变量地址，无需暂停 MCU
-- 支持 1-2000Hz 采样频率（默认 50Hz，HSS 高速采样模式）
+- 可请求 1–2000 Hz（默认 50 Hz）；这是轮询目标值，不是实测采样率。实际速率取决于探针、变量数量和主机调度。
 - 通过 OpenOCD Telnet 端口直连（绕过 GDB all-stop 限制）
 - 变量实时显示数据类型和当前数值
 - 支持数据类型：int8/16/32, uint8/16/32, float, double
@@ -57,15 +59,24 @@ CLion 原生 Live Watches 仅支持 J-Link/ST-Link —— 本插件填补了 DAP
 
 ### 可定制 UI
 
-- 齿轮设置按钮：字体大小、波形线宽、刷新率（30/60fps）
-- 设置自动持久化
+![模拟电机信号与高亮操作引导](docs/guided-tour.gif)
+
+引导中的独立示波器以 250 Hz 模拟目标转速、实际转速和误差。可以练习断点定格、实时采集与 FFT；退出即返回原工作区，模拟样本不进入真实采集或 CSV。
+
+首次打开项目的波形面板时，新手引导会框出实际控件并逐步说明。可以直接操作高亮控件，也可以点「下一步」只看教程，无需连接设备。跳过或完成后不再自动弹出；工具栏的 **?** 可随时重看。
+
+[查看中英文设置页动图](docs/settings-ui.gif)
+
+- 界面跟随 CLion 的显示语言，支持简体中文与英文；其他语言回退为英文。
+- 齿轮 → **连接**：配置 Telnet / RTT 端口与 OpenOCD 自动初始化。RAM 起始地址和扫描长度可同时留空，或成对填写。
+- 齿轮 → **显示**：调整标签字号、曲线宽度和刷新率（30/60 fps）。预览即时更新，点击「应用」后才保存到项目。
 
 ## 支持的调试环境
 
 | 调试器 | 被动模式 | Live Watch | RTT |
 |--------|---------|------------|-----|
 | OpenOCD（含 DAP-Link, ST-Link, J-Link） | ✅ | ✅ Telnet `mdw` | ✅ 自动初始化 |
-| J-Link GDB Server | ✅ | ✅ Telnet `memU32` | ✅ J-Link RTT Viewer |
+| J-Link GDB Server | 通过 CLion 调试会话 | 未验证；当前实现发送 OpenOCD 内存读取命令 | 可接兼容的 RTT TCP 文本流 |
 | pyOCD | ✅ | ⚠️ 需测试 | ✅ 直连 TCP |
 | 其他 GDB Server | ✅ | ⚠️ 需测试 | ⚠️ 需 RTT Server |
 
@@ -73,7 +84,7 @@ CLion 原生 Live Watches 仅支持 J-Link/ST-Link —— 本插件填补了 DAP
 
 **插件本身无任何外部依赖**，下载 ZIP 即装即用：
 
-1. 从 [Releases](https://github.com/Szturin/Clion-Waveform-Plotter/releases) 下载最新 `.zip`
+1. 从 [GitHub Releases](https://github.com/Szturin/Clion-Waveform-Plotter/releases) 下载 Assets 中的 **clion-waveform-plotter-1.3.6.zip**，不要选择 GitHub 自动生成的 Source code。
 2. CLion → Settings → Plugins → ⚙ 齿轮图标 → **Install Plugin from Disk**
 3. 选择下载的 ZIP 文件 → 重启 CLion
 4. 底部出现 **Waveform Plotter** 面板，即安装成功
@@ -85,7 +96,7 @@ CLion 原生 Live Watches 仅支持 J-Link/ST-Link —— 本插件填补了 DAP
 
 插件运行只需要你的 CLion 嵌入式开发环境已正常工作：
 
-- **CLion 2024.3 ~ 2025.3**
+- **CLion 2024.3+**：构建基线 2024.3.2，已在 2025.3.3 加载。没有安装上限不等于所有新版都经过运行验证。见[验证范围与已知限制](docs/release-1.3.6.md)。
 - **ARM 工具链**（`arm-none-eabi-gcc`, `arm-none-eabi-nm` 等）
 - **OpenOCD**（Telnet 端口默认 4444）
 
@@ -100,15 +111,15 @@ CLion 原生 Live Watches 仅支持 J-Link/ST-Link —— 本插件填补了 DAP
 ## 使用方法
 
 ### 被动模式
-1. 打开底部 **Waveform Plotter** 面板
-2. 输入变量名（GDB 表达式），点 **+ Add**
+1. 打开底部 **波形绘图器** 面板
+2. 输入变量名或 GDB 表达式，按回车或点 **+**
 3. 勾选要监控的变量
-4. 点 **Record**，然后正常调试（断点/单步）
+4. 点 **记录**，然后正常调试（断点/单步）
 
 ### Live Watch 模式
 1. 添加并勾选变量
 2. 启动调试（插件自动从 ELF 加载符号表）
-3. 点 **▶ Live** 按钮
+3. 点 **实时采集**
 4. MCU 运行时波形实时更新
 
 > **ELF 优先解析**：如果 ELF 符号表中能找到变量地址，无需暂停 MCU。
@@ -123,8 +134,8 @@ CLion 原生 Live Watches 仅支持 J-Link/ST-Link —— 本插件填补了 DAP
    SEGGER_RTT_printf(0, "%.4f,%.4f\n", voltage, current);
    ```
 2. 在插件中添加对应变量名（顺序与 printf 一致）
-3. ⚙ 设置中选择数据源 **RTT**，配置端口（默认 9090）
-4. 启动调试 → 点 **▶ Live** → 自动初始化 RTT 并开始采集
+3. 在工具栏选择 **RTT**，在齿轮 → **连接** 中配置 RTT TCP 端口（默认 9090）
+4. 点 **实时采集**。启用 OpenOCD 初始化时，插件会先初始化 RTT 再连接。
 
 > **OpenOCD 用户**：保持"自动初始化"勾选，插件会自动通过 Telnet 执行 `rtt setup/start/server start`。
 >
@@ -136,7 +147,7 @@ CLion 原生 Live Watches 仅支持 J-Link/ST-Link —— 本插件填补了 DAP
 1. 采集波形数据（被动模式或 Live Watch）
 2. 点控制栏 **FFT** 按钮切换到频域视图
 3. X 轴显示频率 (Hz)，Y 轴显示幅度 (dB)
-4. 点 **Time** 按钮切回时域，波形不受影响
+4. 点 **时域** 切回波形视图，已有数据不受影响
 5. 频率分辨率 = 采样率 / FFT 点数（如 50Hz/1024 ≈ 0.049Hz）
 
 ### 交互操作
@@ -153,7 +164,7 @@ CLion 原生 Live Watches 仅支持 J-Link/ST-Link —— 本插件填补了 DAP
 ./gradlew buildPlugin
 ```
 
-要求：JDK 21, CLion 2024.3 ~ 2025.3
+要求：JDK 21, CLion 2024.3+
 
 ## 项目结构
 

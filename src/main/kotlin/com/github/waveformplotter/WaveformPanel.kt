@@ -8,91 +8,17 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.ui.JBColor
 import java.awt.*
-import java.io.File
 import javax.swing.*
-import javax.swing.event.ChangeListener
 
-/**
- * 主面板: 被动监听 + Live Watch 实时监控
- *
- * ┌───────────────────────────────────────────────────────────────┐
- * │ [● Record] [■ Stop] [⟳ Clear] [Export CSV] │ [▶ Live] [50▼Hz] │ ← 控制栏
- * ├───────────────────────────────────────────────────────────────┤
- * │ Variable: [expression         ] [+ Add]                       │ ← 变量输入
- * │ ☑ speed_pid.Output   ☑ actual_rads   ☐ output               │ ← 勾选框
- * ├───────────────────────────────────────────────────────────────┤
- * │              ~~~~ 波形 ~~~~                                    │ ← PlotCanvas
- * │ #120  Y: [-10.0, 50.0]  |  Live: monitor@50Hz (1234 samples) │ ← 状态栏
- * └───────────────────────────────────────────────────────────────┘
- */
-class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disposable {
-
-    private val dataBuffer = DataBuffer()
-    private val plotCanvas = PlotCanvas(dataBuffer)
-    private val collector = WatchVariableCollector(dataBuffer) {
-        SwingUtilities.invokeLater { updateChannelValues(); updateStatusBar() }
-    }
-    private val liveWatchService = LiveWatchService(dataBuffer) {
-        SwingUtilities.invokeLater { updateChannelValues(); updateStatusBar() }
-    }
-    private val rttService = RttService(dataBuffer) {
-        SwingUtilities.invokeLater { updateChannelValues(); updateStatusBar() }
-    }
+class WaveformPanel(private val project: Project) : ScopeWorkspace(), Disposable {
+    // The plot refresh drives UI reads; a fast sampler must not enqueue an EDT task per sample.
+    private val collector = WatchVariableCollector(dataBuffer) {}
+    private val liveWatchService = LiveWatchService(dataBuffer) {}
+    private val rttService = RttService(dataBuffer) {}
+    private var displayedVersion = -1L
     private val sessionListener = DebugSessionListener(project, collector) { active ->
         SwingUtilities.invokeLater { updateSessionState(active) }
     }
-
-    // 控制按钮
-    private val recordBtn = JButton("\u25CF Record")
-    private val stopBtn = JButton("\u25A0 Stop")
-    private val clearBtn = JButton("\u27F3 Clear")
-    private val exportBtn = JButton("Export CSV")
-
-    // Live Watch 控件
-    private val liveWatchBtn = JButton("\u25B6 Live")
-    private val dataSourceCombo = JComboBox(arrayOf("Telnet", "RTT")).apply {
-        toolTipText = "Data source: Telnet (OpenOCD polling) / RTT (TCP stream)"
-    }
-    private val freqSpinner = JSpinner(SpinnerNumberModel(50, 1, 2000, 50)).apply {
-        preferredSize = Dimension(80, preferredSize.height)
-        toolTipText = "Sampling frequency (Hz) — Telnet mode only"
-    }
-    private val freqLabel = JLabel("Hz")
-
-    // 时域/频域切换按钮
-    private val timeModeBtn = JButton("Time").apply {
-        toolTipText = "Time domain waveform"
-        margin = Insets(2, 8, 2, 8)
-    }
-    private val fftModeBtn = JButton("FFT").apply {
-        toolTipText = "FFT frequency spectrum"
-        margin = Insets(2, 8, 2, 8)
-    }
-
-    // 时间单位切换按钮
-    private val timeUnitBtn = JButton("ms").apply {
-        toolTipText = "Toggle time unit: ms / μs"
-        margin = Insets(2, 6, 2, 6)
-    }
-
-    // 设置按钮
-    private val settingsBtn = JButton("\u2699").apply {
-        toolTipText = "Display Settings"
-        font = Font("SansSerif", Font.PLAIN, 16)
-        margin = Insets(2, 6, 2, 6)
-    }
-
-    // 变量输入
-    private val varField = JTextField(18)
-    private val addBtn = JButton("+ Add")
-
-    // 通道勾选框面板
-    private val channelCheckPanel = JPanel(FlowLayout(FlowLayout.LEFT, 6, 2))
-
-    // 状态栏
-    private val statusLabel = JLabel(" ")
-    private val sessionStatusLabel = JLabel("No debug session")
-    private val liveStatusLabel = JLabel("")
 
     // 勾选框列表
     private val channelCheckboxes = mutableMapOf<String, JCheckBox>()
@@ -110,13 +36,29 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
     init {
         buildUI()
         restoreConfig()
+        val preferences = WaveformConfigService.getInstance(project)
+        onTourDismissed = { preferences.state.tourDismissed = true }
+        if (!preferences.state.tourDismissed) {
+            val listener = object : java.awt.event.HierarchyListener {
+                override fun hierarchyChanged(e: java.awt.event.HierarchyEvent) {
+                    if (!isShowing) return
+                    removeHierarchyListener(this)
+                    SwingUtilities.invokeLater { if (isShowing && !preferences.state.tourDismissed) startTour() }
+                }
+            }
+            addHierarchyListener(listener)
+        }
         setupLiveWatchCallbacks()
         sessionListener.init()
         updateButtonStates()
 
         plotCanvas.onStatusUpdate = { sampleCount, yRange ->
             SwingUtilities.invokeLater {
-                val base = "  #${collector.sampleCount} samples | $sampleCount pts | Y: $yRange"
+                if (displayedVersion != dataBuffer.version) {
+                    displayedVersion = dataBuffer.version
+                    updateChannelValues()
+                }
+                val base = msg("scope.points", sampleCount.toString()) + "   |   $yRange"
                 statusLabel.text = base
                 if (liveWatchService.isRunning.get() || rttService.isRunning.get()) {
                     updateLiveStatus()
@@ -154,96 +96,24 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
     }
 
     private fun buildUI() {
-        // --- 控制栏 ---
-        val controlBar = JPanel(FlowLayout(FlowLayout.LEFT, 4, 2))
         recordBtn.addActionListener { startRecording() }
         stopBtn.addActionListener { stopRecording() }
         clearBtn.addActionListener { clearAll() }
         exportBtn.addActionListener { exportCsv() }
-
-        controlBar.add(recordBtn)
-        controlBar.add(stopBtn)
-        controlBar.add(clearBtn)
-        controlBar.add(Box.createHorizontalStrut(8))
-        controlBar.add(exportBtn)
-
-        // --- 时域/频域切换 ---
-        controlBar.add(Box.createHorizontalStrut(8))
-        controlBar.add(JSeparator(SwingConstants.VERTICAL).apply {
-            preferredSize = Dimension(2, 20)
-        })
-        controlBar.add(Box.createHorizontalStrut(8))
-        timeModeBtn.addActionListener { setDisplayMode(DisplayMode.TIME) }
-        fftModeBtn.addActionListener { setDisplayMode(DisplayMode.FFT) }
-        timeUnitBtn.addActionListener { toggleTimeUnit() }
-        controlBar.add(timeModeBtn)
-        controlBar.add(fftModeBtn)
-        controlBar.add(timeUnitBtn)
-        updateModeButtons()
-
-        // --- Live Watch 控件 ---
-        controlBar.add(Box.createHorizontalStrut(16))
-        controlBar.add(JSeparator(SwingConstants.VERTICAL).apply {
-            preferredSize = Dimension(2, 20)
-        })
-        controlBar.add(Box.createHorizontalStrut(8))
-
-        liveWatchBtn.foreground = colorIdle
-        liveWatchBtn.toolTipText = "Start/Stop Live Watch"
         liveWatchBtn.addActionListener { toggleLiveWatch() }
         dataSourceCombo.addActionListener { onDataSourceChanged() }
-        controlBar.add(liveWatchBtn)
-        controlBar.add(dataSourceCombo)
-        controlBar.add(freqSpinner)
-        controlBar.add(freqLabel)
-
-        controlBar.add(Box.createHorizontalGlue())
-        controlBar.add(sessionStatusLabel)
-        controlBar.add(Box.createHorizontalStrut(8))
         settingsBtn.addActionListener { showSettingsDialog() }
-        controlBar.add(settingsBtn)
-
-        // --- 变量输入栏 ---
-        val inputBar = JPanel(FlowLayout(FlowLayout.LEFT, 4, 2))
-        inputBar.add(JLabel("Variable:"))
-        inputBar.add(varField)
         addBtn.addActionListener { addVariable() }
         varField.addActionListener { addVariable() }
-        inputBar.add(addBtn)
-
-        // --- 通道勾选框（可滚动） ---
-        val checkScroll = JScrollPane(channelCheckPanel).apply {
-            preferredSize = Dimension(0, 34)
-            minimumSize = Dimension(0, 28)
-            border = BorderFactory.createEmptyBorder()
-            horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
-            verticalScrollBarPolicy = JScrollPane.VERTICAL_SCROLLBAR_NEVER
-        }
-
-        // --- 顶部面板 ---
-        val topPanel = JPanel()
-        topPanel.layout = BoxLayout(topPanel, BoxLayout.Y_AXIS)
-        topPanel.add(controlBar)
-        topPanel.add(inputBar)
-        topPanel.add(checkScroll)
-
-        // --- 状态栏 ---
-        statusLabel.font = Font("Monospaced", Font.PLAIN, 12)
-        statusLabel.foreground = JBColor(Color(100, 100, 100), Color(160, 160, 160))
-        liveStatusLabel.font = Font("Monospaced", Font.PLAIN, 12)
-        val statusBar = JPanel(BorderLayout())
-        statusBar.add(statusLabel, BorderLayout.WEST)
-        statusBar.add(liveStatusLabel, BorderLayout.EAST)
-
-        // --- 组装 ---
-        add(topPanel, BorderLayout.NORTH)
-        add(plotCanvas, BorderLayout.CENTER)
-        add(statusBar, BorderLayout.SOUTH)
     }
 
     private fun addVariable() {
         val name = varField.text.trim()
         if (name.isEmpty()) return
+        if (channelCheckboxes.size >= DataBuffer.MAX_CHANNELS && name !in channelCheckboxes) {
+            liveStatusLabel.text = msg("scope.limit", DataBuffer.MAX_CHANNELS)
+            return
+        }
         if (channelCheckboxes.containsKey(name)) {
             varField.selectAll()
             return
@@ -276,11 +146,10 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
             isSelected = checked
             foreground = color
             font = Font("Monospaced", Font.BOLD, 12)
-            toolTipText = "Right-click to remove"
         }
 
         // 实时数值标签
-        val valueLabel = JLabel("").apply {
+        val valueLabel = JLabel("\u2014").apply {
             foreground = color
             font = Font("Monospaced", Font.PLAIN, 11)
         }
@@ -311,15 +180,7 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
         channelCheckboxes[name] = cb
         channelValueLabels[name] = valueLabel
 
-        // 组合: [checkbox] [value_label] | 下一个变量...
-        val itemPanel = JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
-            isOpaque = false
-            add(cb)
-            add(valueLabel)
-        }
-        channelCheckPanel.add(itemPanel)
-        channelCheckPanel.revalidate()
-        channelCheckPanel.repaint()
+        addChannelRow(cb, valueLabel, color) { removeVariable(name) }
     }
 
     private fun removeVariable(name: String) {
@@ -327,46 +188,9 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
         dataBuffer.removeChannel(name)
         channelCheckboxes.remove(name)
         channelValueLabels.remove(name)
-        // 移除包含该变量的 itemPanel
-        val components = channelCheckPanel.components.toList()
-        for (comp in components) {
-            if (comp is JPanel) {
-                val hasTarget = comp.components.any { it is JCheckBox && it.text == name }
-                if (hasTarget) {
-                    channelCheckPanel.remove(comp)
-                    break
-                }
-            }
-        }
-        channelCheckPanel.revalidate()
-        channelCheckPanel.repaint()
+        channelCheckPanel.components.firstOrNull { it.name == name }?.let { channelCheckPanel.remove(it) }
+        refreshChannels()
         saveConfig()
-    }
-
-    private fun setDisplayMode(mode: DisplayMode) {
-        plotCanvas.displayMode = mode
-        plotCanvas.sampleRateHz = (freqSpinner.value as Int).toDouble()
-        plotCanvas.resetView()
-        plotCanvas.repaint()
-        updateModeButtons()
-    }
-
-    private fun updateModeButtons() {
-        val isTime = plotCanvas.displayMode == DisplayMode.TIME
-        timeModeBtn.isEnabled = !isTime
-        fftModeBtn.isEnabled = isTime
-        timeUnitBtn.isVisible = isTime  // 仅时域模式显示
-        // 高亮当前模式
-        timeModeBtn.font = Font("SansSerif", if (isTime) Font.BOLD else Font.PLAIN, 12)
-        fftModeBtn.font = Font("SansSerif", if (!isTime) Font.BOLD else Font.PLAIN, 12)
-    }
-
-    private fun toggleTimeUnit() {
-        val newUnit = if (plotCanvas.timeUnit == PlotCanvas.TimeUnit.MS)
-            PlotCanvas.TimeUnit.US else PlotCanvas.TimeUnit.MS
-        plotCanvas.timeUnit = newUnit
-        timeUnitBtn.text = newUnit.label
-        plotCanvas.repaint()
     }
 
     private fun isRttMode() = dataSourceCombo.selectedItem == "RTT"
@@ -394,14 +218,14 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
         val session = sessionListener.getCurrentSession()
         if (session == null) {
             liveWatchBtn.foreground = colorError
-            liveStatusLabel.text = "No debug session  "
+            liveStatusLabel.text = msg("scope.session.off")
             liveStatusLabel.foreground = colorError
             return
         }
 
         val trackedVars = collector.trackedVariables.toList()
         if (trackedVars.isEmpty()) {
-            liveStatusLabel.text = "No variables selected  "
+            liveStatusLabel.text = msg("scope.none")
             liveStatusLabel.foreground = colorError
             return
         }
@@ -410,9 +234,9 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
         val config = WaveformConfigService.getInstance(project)
         val port = config.state.telnetPort
 
-        liveWatchBtn.text = "\u23F3 Resolving..."
+        liveWatchBtn.text = msg("scope.resolving")
         liveWatchBtn.isEnabled = false
-        liveStatusLabel.text = "Resolving addresses...  "
+        liveStatusLabel.text = msg("scope.addresses")
         liveStatusLabel.foreground = colorIdle
 
         // 1. 先尝试 ELF 符号表解析（无需暂停 MCU）
@@ -434,10 +258,10 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
                 SwingUtilities.invokeLater {
                     val total = elfResolved + gdbResolved
                     if (total == 0) {
-                        liveWatchBtn.text = "\u25B6 Live"
+                        liveWatchBtn.text = msg("scope.live")
                         liveWatchBtn.isEnabled = true
                         liveWatchBtn.foreground = colorError
-                        liveStatusLabel.text = "Failed to resolve variables (MCU must be paused first)  "
+                        liveStatusLabel.text = msg("scope.no.address")
                         liveStatusLabel.foreground = colorError
                         return@invokeLater
                     }
@@ -451,7 +275,7 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
         liveWatchService.startLiveWatch(port, freq)
 
         if (liveWatchService.lastError != null) {
-            liveWatchBtn.text = "\u25B6 Live"
+            liveWatchBtn.text = msg("scope.live")
             liveWatchBtn.isEnabled = true
             liveWatchBtn.foreground = colorError
             liveStatusLabel.text = liveWatchService.lastError + "  "
@@ -459,17 +283,18 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
             return
         }
 
-        liveWatchBtn.text = "\u25A0 Live"
+        liveWatchBtn.text = msg("scope.running")
         liveWatchBtn.isEnabled = true
         liveWatchBtn.foreground = colorRunning
         freqSpinner.isEnabled = false
         dataSourceCombo.isEnabled = false
         updateLiveStatus()
+        tourActionCompleted("live")
     }
 
     private fun stopLiveWatch() {
         liveWatchService.stopLiveWatch()
-        liveWatchBtn.text = "\u25B6 Live"
+        liveWatchBtn.text = msg("scope.live")
         liveWatchBtn.foreground = colorIdle
         freqSpinner.isEnabled = true
         dataSourceCombo.isEnabled = true
@@ -481,7 +306,7 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
     private fun startRtt() {
         val trackedVars = collector.trackedVariables.toList()
         if (trackedVars.isEmpty()) {
-            liveStatusLabel.text = "No variables selected  "
+            liveStatusLabel.text = msg("scope.none")
             liveStatusLabel.foreground = colorError
             return
         }
@@ -494,7 +319,7 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
         val autoInit = config.state.rttAutoInit
 
         // UI 进入 initializing 状态
-        liveStatusLabel.text = if (autoInit) "RTT: initializing...  " else "RTT: connecting...  "
+        liveStatusLabel.text = if (autoInit) msg("rtt.init") else msg("rtt.connect")
         liveStatusLabel.foreground = colorRunning
         liveWatchBtn.isEnabled = false
         dataSourceCombo.isEnabled = false
@@ -508,7 +333,7 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
                         liveWatchBtn.isEnabled = true
                         liveWatchBtn.foreground = colorError
                         dataSourceCombo.isEnabled = true
-                        liveStatusLabel.text = (rttService.lastError ?: "RTT init failed") + "  "
+                        liveStatusLabel.text = (rttService.lastError ?: msg("rtt.init.fail")) + "  "
                         liveStatusLabel.foreground = colorError
                     }
                     return@Thread
@@ -531,6 +356,7 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
                     liveWatchBtn.text = "\u25A0 RTT"
                     liveWatchBtn.foreground = colorRunning
                     updateLiveStatus()
+                    tourActionCompleted("live")
                 }
             }
         }, "RTT-Init").apply {
@@ -545,7 +371,7 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
         if (config.state.rttAutoInit) {
             rttService.stopOpenOcdRtt(config.state.telnetPort)
         }
-        liveWatchBtn.text = "\u25B6 Live"
+        liveWatchBtn.text = msg("scope.live")
         liveWatchBtn.foreground = colorIdle
         dataSourceCombo.isEnabled = true
         liveStatusLabel.text = ""
@@ -556,12 +382,12 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
             if (!rttService.isRunning.get()) return
             val error = rttService.lastError
             if (error != null) {
-                liveStatusLabel.text = "RTT: error  "
+                liveStatusLabel.text = msg("rtt.error")
                 liveStatusLabel.foreground = colorError
                 liveStatusLabel.toolTipText = error
             } else {
                 val config = WaveformConfigService.getInstance(project)
-                liveStatusLabel.text = "RTT: tcp:${config.state.rttPort} (${rttService.sampleCount})  "
+                liveStatusLabel.text = msg("rtt.active", config.state.rttPort.toString(), rttService.sampleCount.toString())
                 liveStatusLabel.foreground = colorRunning
                 liveStatusLabel.toolTipText = null
             }
@@ -569,13 +395,13 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
             if (!liveWatchService.isRunning.get()) return
             val error = liveWatchService.lastError
             if (error != null) {
-                liveStatusLabel.text = "Live: error  "
+                liveStatusLabel.text = msg("live.error")
                 liveStatusLabel.foreground = colorError
                 liveStatusLabel.toolTipText = error
             } else {
                 val freq = freqSpinner.value
                 val config = WaveformConfigService.getInstance(project)
-                liveStatusLabel.text = "Live: telnet:${config.state.telnetPort}@${freq}Hz (${liveWatchService.sampleCount})  "
+                liveStatusLabel.text = msg("live.active", config.state.telnetPort.toString(), freq.toString(), liveWatchService.sampleCount.toString())
                 liveStatusLabel.foreground = colorRunning
                 liveStatusLabel.toolTipText = null
             }
@@ -585,6 +411,7 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
     private fun startRecording() {
         collector.recording = true
         updateButtonStates()
+        tourActionCompleted("record")
     }
 
     private fun stopRecording() {
@@ -594,18 +421,17 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
 
     private fun clearAll() {
         dataBuffer.clearAll()
+        channelValueLabels.values.forEach { it.text = "\u2014" }
         collector.resetSampleCount()
-        liveWatchService.clearResolvedEntries()
         plotCanvas.resetView()
         plotCanvas.repaint()
-        updateStatusBar()
     }
 
     private fun exportCsv() {
         val channels = dataBuffer.getChannels()
         if (channels.isEmpty()) return
 
-        val descriptor = FileSaverDescriptor("Export Waveform Data", "Save as CSV file", "csv")
+        val descriptor = FileSaverDescriptor(msg("export.title"), msg("export.desc"), "csv")
         val dialog = FileChooserFactory.getInstance().createSaveFileDialog(descriptor, project)
         val wrapper = dialog.save("waveform_data.csv") ?: return
         val file = wrapper.file
@@ -635,7 +461,7 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
                 }
             }
         } catch (e: Exception) {
-            JOptionPane.showMessageDialog(this, "Export failed: ${e.message}", "Error", JOptionPane.ERROR_MESSAGE)
+            JOptionPane.showMessageDialog(this, msg("export.fail", e.localizedMessage), msg("error.title"), JOptionPane.ERROR_MESSAGE)
         }
     }
 
@@ -648,7 +474,7 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
 
     private fun updateSessionState(active: Boolean) {
         hasActiveSession = active
-        sessionStatusLabel.text = if (active) "Debug session active" else "No debug session"
+        sessionStatusLabel.text = if (active) msg("scope.session.on") else msg("scope.session.off")
         sessionStatusLabel.foreground = if (active)
             JBColor(Color(0x2E7D32), Color(0x81C784))
         else
@@ -687,10 +513,6 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
         }
     }
 
-    private fun updateStatusBar() {
-        // 状态栏在 plotCanvas.onStatusUpdate 中更新
-    }
-
     private fun saveConfig() {
         val config = WaveformConfigService.getInstance(project)
         val s = config.state
@@ -711,14 +533,14 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
             addChannelCheckbox(name, checked = tracked.contains(name))
         }
         freqSpinner.value = s.liveWatchFrequency.coerceIn(1, 2000)
-        dataSourceCombo.selectedItem = s.dataSource
-        onDataSourceChanged()
         // 恢复 UI 设置
         plotCanvas.fontSize = s.fontSize.coerceIn(8, 20)
         plotCanvas.lineWidth = s.lineWidth.coerceIn(0.5f, 5.0f)
         plotCanvas.refreshIntervalMs = if (s.refreshFps >= 60) 16 else 33
-        plotCanvas.updateFonts()
+        updateDataFonts()
         plotCanvas.updateRefreshRate()
+        dataSourceCombo.selectedItem = s.dataSource
+        onDataSourceChanged()
     }
 
     private fun csvField(s: String): String {
@@ -763,127 +585,20 @@ class WaveformPanel(private val project: Project) : JPanel(BorderLayout()), Disp
     }
 
     private fun showSettingsDialog() {
-        val config = WaveformConfigService.getInstance(project)
-        val panel = JPanel(GridBagLayout())
-        val gbc = GridBagConstraints().apply {
-            insets = Insets(4, 8, 4, 8)
-            anchor = GridBagConstraints.WEST
-            fill = GridBagConstraints.HORIZONTAL
-        }
-
-        var row = 0
-
-        // ── 连接设置 ──
-        gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 2
-        panel.add(JLabel("── Connection ──").apply {
-            foreground = JBColor(Color(0x666666), Color(0x999999))
-        }, gbc)
-        gbc.gridwidth = 1
-
-        // Telnet Port
-        row++
-        val telnetPortSpinner = JSpinner(SpinnerNumberModel(config.state.telnetPort, 1, 65535, 1)).apply {
-            preferredSize = Dimension(90, preferredSize.height)
-        }
-        gbc.gridx = 0; gbc.gridy = row
-        panel.add(JLabel("Telnet Port:"), gbc)
-        gbc.gridx = 1
-        panel.add(telnetPortSpinner, gbc)
-
-        // RTT Port
-        row++
-        val rttPortSpinner = JSpinner(SpinnerNumberModel(config.state.rttPort, 1, 65535, 1)).apply {
-            preferredSize = Dimension(90, preferredSize.height)
-        }
-        gbc.gridx = 0; gbc.gridy = row
-        panel.add(JLabel("RTT Port:"), gbc)
-        gbc.gridx = 1
-        panel.add(rttPortSpinner, gbc)
-
-        // RTT RAM Start
-        row++
-        val ramStartField = JTextField(config.state.rttRamStart, 12).apply {
-            toolTipText = "Leave empty for auto-scan (0x20000000, 0x24000000, ...)"
-        }
-        gbc.gridx = 0; gbc.gridy = row
-        panel.add(JLabel("RAM Start:"), gbc)
-        gbc.gridx = 1
-        panel.add(ramStartField, gbc)
-
-        // RTT RAM Size
-        row++
-        val ramSizeField = JTextField(config.state.rttRamSize, 12).apply {
-            toolTipText = "Leave empty for auto-scan"
-        }
-        gbc.gridx = 0; gbc.gridy = row
-        panel.add(JLabel("RAM Size:"), gbc)
-        gbc.gridx = 1
-        panel.add(ramSizeField, gbc)
-
-        // RTT Auto Init (OpenOCD)
-        row++
-        val autoInitCheckbox = JCheckBox("OpenOCD Auto Init", config.state.rttAutoInit).apply {
-            toolTipText = "Auto send rtt setup/start/server via Telnet. Disable for J-Link RTT Server or manual setup."
-        }
-        gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 2
-        panel.add(autoInitCheckbox, gbc)
-        gbc.gridwidth = 1
-
-        // ── 显示设置 ──
-        row++
-        gbc.gridx = 0; gbc.gridy = row; gbc.gridwidth = 2
-        panel.add(JLabel("── Display ──").apply {
-            foreground = JBColor(Color(0x666666), Color(0x999999))
-        }, gbc)
-        gbc.gridwidth = 1
-
-        // 字体大小
-        row++
-        val fontSizeSpinner = JSpinner(SpinnerNumberModel(plotCanvas.fontSize, 8, 20, 1))
-        gbc.gridx = 0; gbc.gridy = row
-        panel.add(JLabel("Font Size:"), gbc)
-        gbc.gridx = 1
-        panel.add(fontSizeSpinner, gbc)
-
-        // 波形线宽
-        row++
-        val lineWidthSpinner = JSpinner(SpinnerNumberModel(plotCanvas.lineWidth.toDouble(), 0.5, 5.0, 0.5))
-        gbc.gridx = 0; gbc.gridy = row
-        panel.add(JLabel("Line Width:"), gbc)
-        gbc.gridx = 1
-        panel.add(lineWidthSpinner, gbc)
-
-        // 刷新率
-        row++
-        val refreshRates = arrayOf("30 fps", "60 fps")
-        val refreshCombo = JComboBox(refreshRates).apply {
-            selectedIndex = if (plotCanvas.refreshIntervalMs <= 17) 1 else 0
-        }
-        gbc.gridx = 0; gbc.gridy = row
-        panel.add(JLabel("Refresh Rate:"), gbc)
-        gbc.gridx = 1
-        panel.add(refreshCombo, gbc)
-
-        val result = JOptionPane.showConfirmDialog(
-            this, panel, "Settings",
-            JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE
-        )
-        if (result == JOptionPane.OK_OPTION) {
-            config.state.telnetPort = telnetPortSpinner.value as Int
-            config.state.rttPort = rttPortSpinner.value as Int
-            config.state.rttRamStart = ramStartField.text.trim()
-            config.state.rttRamSize = ramSizeField.text.trim()
-            config.state.rttAutoInit = autoInitCheckbox.isSelected
-            plotCanvas.fontSize = fontSizeSpinner.value as Int
-            plotCanvas.lineWidth = (lineWidthSpinner.value as Double).toFloat()
-            plotCanvas.refreshIntervalMs = if (refreshCombo.selectedIndex == 1) 16 else 33
-            plotCanvas.updateFonts()
-            plotCanvas.updateRefreshRate()
-            saveConfig()
-        }
+        val settings = WaveformConfigService.getInstance(project).state
+        val dialog = WaveformSettingsDialog(project, settings)
+        if (!dialog.showAndGet()) return
+        dialog.form.applyTo(settings)
+        plotCanvas.fontSize = settings.fontSize
+        plotCanvas.lineWidth = settings.lineWidth
+        plotCanvas.refreshIntervalMs = if (settings.refreshFps == 60) 16 else 33
+        updateDataFonts()
+        plotCanvas.updateRefreshRate()
+        plotCanvas.repaint()
     }
 
     override fun dispose() {
+        releaseDemo()
         liveWatchService.stopLiveWatch()
         rttService.stopRtt()
         saveConfig()

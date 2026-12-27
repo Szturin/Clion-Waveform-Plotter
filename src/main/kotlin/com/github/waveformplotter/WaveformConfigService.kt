@@ -26,9 +26,10 @@ class WaveformConfigService : PersistentStateComponent<WaveformConfigService.Sta
         var rttRamSize: String = "",
         var rttAutoInit: Boolean = true,  // true=OpenOCD自动初始化, false=直连TCP
         // UI 设置
-        var fontSize: Int = 12,
+        var fontSize: Int = ScopeTypography.DEFAULT_SIZE,
         var lineWidth: Float = 2.0f,
-        var refreshFps: Int = 30
+        var refreshFps: Int = 30,
+        var tourDismissed: Boolean = false
     )
 
     private var myState = State()

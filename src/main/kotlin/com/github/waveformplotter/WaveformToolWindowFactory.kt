@@ -11,6 +11,7 @@ import javax.swing.SwingUtilities
 class WaveformToolWindowFactory : ToolWindowFactory, DumbAware {
 
     override fun createToolWindowContent(project: Project, toolWindow: ToolWindow) {
+        WaveformMessages.locale = com.intellij.DynamicBundle.getLocale()
         val panel = WaveformPanel(project)
         val content = ContentFactory.getInstance().createContent(panel, "", false)
         toolWindow.contentManager.addContent(content)

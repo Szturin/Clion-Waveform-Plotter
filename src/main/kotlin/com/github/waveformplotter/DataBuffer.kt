@@ -39,12 +39,13 @@ class ChannelData(
 }
 
 /** 多通道数据缓冲管理器 */
-class DataBuffer {
+class DataBuffer(private val capacity: Int = ChannelData.DEFAULT_CAPACITY) {
+    init { require(capacity > 0) }
     private val channels = mutableListOf<ChannelData>()
     private val lock = Any()
 
     /** 共享时间戳环形缓冲区（纳秒精度，所有通道同步采样） */
-    private val timestamps = LongArray(ChannelData.DEFAULT_CAPACITY)
+    private val timestamps = LongArray(capacity)
     private var tsHead = 0
     var tsSize = 0
         private set
@@ -65,15 +66,15 @@ class DataBuffer {
         synchronized(lock) {
             if (channels.size >= MAX_CHANNELS) return null
             if (channels.any { it.name == name }) return null
-            val color = COLORS[channels.size % COLORS.size]
-            val ch = ChannelData(name, color)
+            val color = COLORS.first { candidate -> channels.none { it.color == candidate } }
+            val ch = ChannelData(name, color, capacity)
             channels.add(ch)
             return ch
         }
     }
 
     fun removeChannel(name: String) {
-        synchronized(lock) { channels.removeAll { it.name == name } }
+        synchronized(lock) { if (channels.removeAll { it.name == name }) version++ }
     }
 
     fun getChannels(): List<ChannelData> = synchronized(lock) { channels.toList() }
@@ -117,10 +118,10 @@ class DataBuffer {
     companion object {
         const val MAX_CHANNELS = 8
         val COLORS = arrayOf(
-            Color(0x4FC3F7), // 浅蓝
-            Color(0xEF5350), // 红
-            Color(0x66BB6A), // 绿
-            Color(0xFFA726), // 橙
+            Color(0x62E0B6), // mint
+            Color(0xFFBC74), // amber
+            Color(0x80B9FF), // blue
+            Color(0xFF839C), // coral
             Color(0xAB47BC), // 紫
             Color(0x26C6DA), // 青
             Color(0xFFEE58), // 黄

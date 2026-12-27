@@ -186,7 +186,7 @@ class LiveWatchService(
                 return true
             } catch (e: Exception) {
                 log.warn("Failed to connect to OpenOCD Telnet at $host:$port", e)
-                lastError = "Cannot connect to OpenOCD Telnet port $port"
+                lastError = msg("live.connect.fail", port.toString())
                 disconnectTelnet()
                 return false
             }
